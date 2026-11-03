@@ -71,6 +71,11 @@ class MachineLearningPipeline:
         # corrupt the on-disk state. Re-entrant: load_state() may call save_state().
         self._io_lock = threading.RLock()
 
+        # At most one background job (discover/extract/train/predict) may
+        # mutate this pipeline at a time; see claim_job()/release_job().
+        self._job_lock = threading.Lock()
+        self._active_job_id: str | None = None
+
         self._state_json = os.path.join(self._checkpoint_folder, "pipeline_state.json")
         self._model_pkl = os.path.join(self._checkpoint_folder, "model.pkl")
         self._xgb_model_pkl = os.path.join(self._checkpoint_folder, "xgb_model.pkl")
@@ -78,7 +83,6 @@ class MachineLearningPipeline:
         self._training_y_csv = os.path.join(self._checkpoint_folder, "training_Y.csv")
         self._training_y_df_csv = os.path.join(self._checkpoint_folder, "training_Y_df.csv")
         self._testing_x_csv = os.path.join(self._checkpoint_folder, "testing_X.csv")
-        self._legacy_state_file = os.path.join(self._checkpoint_folder, "pipeline_state.pkl")
         # Alias kept for compatibility with any external references
         self.PIPELINE_STATE_FILE = self._state_json
         self.feature_spec: dict = {}
@@ -126,6 +130,32 @@ class MachineLearningPipeline:
         self._scaler_mean: list[float] = []
         self._scaler_scale: list[float] = []
         self._positive_label: str | None = None
+
+    # ------------------------------------------------------------------
+    # Background job ownership
+    # ------------------------------------------------------------------
+
+    def claim_job(self, job_id: str) -> bool:
+        """Mark *job_id* as the session's running job. False if another runs.
+
+        A claimed job whose registry entry already reports ``done`` counts as
+        finished, so a crashed worker can never lock the session forever.
+        """
+        import jobs as job_registry
+
+        with self._job_lock:
+            active = self._active_job_id
+            if active is not None:
+                record = job_registry.get(active)
+                if record is None or not record.get("done"):
+                    return False
+            self._active_job_id = job_id
+            return True
+
+    def release_job(self, job_id: str) -> None:
+        with self._job_lock:
+            if self._active_job_id == job_id:
+                self._active_job_id = None
 
     def _clear_model_outputs(self) -> None:
         self.model = None
@@ -303,15 +333,6 @@ class MachineLearningPipeline:
         with self._io_lock:
             if os.path.exists(self._state_json):
                 return self._load_json_state()
-            if os.path.exists(self._legacy_state_file):
-                ok = self._load_legacy_pickle()
-                if ok:
-                    self.save_state()
-                    try:
-                        os.remove(self._legacy_state_file)
-                    except OSError:
-                        pass
-                return ok
             return False
 
     def _load_json_state(self) -> bool:
@@ -370,44 +391,6 @@ class MachineLearningPipeline:
             return True
         except Exception as e:
             logger.warning("Cannot load pipeline state: %s", e)
-            return False
-
-    def _load_legacy_pickle(self) -> bool:
-        try:
-            with open(self._legacy_state_file, "rb") as f:
-                state = pickle.load(f)
-            self.feature_spec = normalize_feature_spec(state.get("feature_spec", {}))
-            self.target_variable = state.get("target_variable", "")
-            self.target_mode = state.get("target_mode", "regression")
-            self.training_X = state.get("training_X")
-            self.training_Y_df = state.get("training_Y_df")
-            self.training_Y = state.get("training_Y")
-            self.training_Y_column = state.get("training_Y_column", "")
-            self.model = state.get("model")
-            self.rules = state.get("rules", [])
-            self.mse = state.get("mse")
-            self.is_trained = state.get("is_trained", False)
-            self.train_accuracy = state.get("train_accuracy")
-            self.train_balanced_accuracy = state.get("train_balanced_accuracy")
-            self.train_f1_macro = state.get("train_f1_macro")
-            self.train_mcc = state.get("train_mcc")
-            self.cv_accuracy = state.get("cv_accuracy")
-            self.cv_balanced_accuracy = state.get("cv_balanced_accuracy")
-            self.cv_f1_macro = state.get("cv_f1_macro")
-            self.cv_precision_macro = state.get("cv_precision_macro")
-            self.cv_recall_macro = state.get("cv_recall_macro")
-            self.cv_mcc = state.get("cv_mcc")
-            self.cv_folds = state.get("cv_folds")
-            self.warnings = state.get("warnings", [])
-            self.predictions = state.get("predictions")
-            self.prediction_metrics = state.get("prediction_metrics")
-            self._label_classes = state.get("_label_classes", [])
-            self.testing_X = state.get("testing_X")
-            self._training_columns = state.get("_training_columns", [])
-            logger.info("Pipeline state loaded from legacy pickle (will migrate).")
-            return True
-        except Exception as e:
-            logger.warning("Cannot load legacy pipeline state: %s", e)
             return False
 
     # ------------------------------------------------------------------

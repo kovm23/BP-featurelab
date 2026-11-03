@@ -4,9 +4,9 @@ import io
 from types import SimpleNamespace
 
 import app as app_module
-from services.openai_service import get_ollama_healthcheck_url
 from routes import extract as extract_routes
 from routes import repeatability as repeatability_routes
+from services.openai_service import get_ollama_healthcheck_url
 
 
 class ImmediateThread:
@@ -23,6 +23,12 @@ class FakePipeline:
         self.calls = []
         self.feature_spec = {"f1": [0, 1]}
         self.target_variable = "target"
+
+    def claim_job(self, job_id):
+        return True
+
+    def release_job(self, job_id):
+        pass
 
     def invalidate_from_phase(self, phase):
         self.invalidated_phase = phase
@@ -121,6 +127,8 @@ def test_extract_upload_ignores_custom_credentials_without_opt_in(monkeypatch):
 def test_extract_local_forwards_llm_temperature(monkeypatch, tmp_path):
     zip_path = tmp_path / "dataset.zip"
     zip_path.write_bytes(b"zip")
+    monkeypatch.setattr(extract_routes, "_EXTRACT_LOCAL_ENABLED", True)
+    monkeypatch.setattr(extract_routes, "_SAFE_PREFIXES", [str(tmp_path.resolve())])
     pipeline = FakePipeline()
     monkeypatch.setattr(app_module, "get_pipeline", lambda: pipeline)
     monkeypatch.setattr(extract_routes.threading, "Thread", ImmediateThread)

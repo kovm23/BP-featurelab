@@ -7,6 +7,7 @@ export type TransferNotify = (message: string, type: "error" | "success") => voi
 export function useSessionTransfer(
   transferErrorLabel: string,
   importOkLabel: string,
+  importRetrainLabel: string,
   onNotify: TransferNotify,
 ) {
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -46,9 +47,10 @@ export function useSessionTransfer(
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `${res.status} ${res.statusText}`);
       }
-      onNotify(importOkLabel, "success");
+      const payload = (await res.json().catch(() => ({}))) as { needs_retraining?: boolean };
+      onNotify(payload.needs_retraining ? importRetrainLabel : importOkLabel, "success");
       // Give the user a moment to read the confirmation before reloading.
-      setTimeout(() => window.location.reload(), 1500);
+      setTimeout(() => window.location.reload(), payload.needs_retraining ? 4000 : 1500);
     } catch (e) {
       onNotify(`${transferErrorLabel}: ${getErrorMessage(e)}`, "error");
     }

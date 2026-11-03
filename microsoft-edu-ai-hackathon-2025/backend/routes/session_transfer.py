@@ -3,6 +3,7 @@ import glob
 import io
 import logging
 import os
+import uuid
 import zipfile
 
 from flask import Blueprint, jsonify, request, send_file
@@ -13,7 +14,10 @@ logger = logging.getLogger(__name__)
 
 session_transfer_bp = Blueprint("session_transfer", __name__)
 
-_ALLOWED_IMPORT_EXT = {".json", ".csv", ".pkl"}
+# Model pickles are deliberately NOT importable: unpickling an uploaded file
+# would let anyone run arbitrary code on the server. Imported sessions keep
+# their extracted data and the user re-runs Phase 3 to rebuild the model.
+_ALLOWED_IMPORT_EXT = {".json", ".csv"}
 
 
 def _reset_pipeline_memory(pipeline) -> None:
@@ -41,7 +45,7 @@ def export_session():
     checkpoint_folder = pipeline._checkpoint_folder
 
     files = []
-    for pattern in ("*.json", "*.pkl", "*.csv"):
+    for pattern in ("*.json", "*.csv"):
         files.extend(glob.glob(os.path.join(checkpoint_folder, pattern)))
 
     if not files:
@@ -73,6 +77,16 @@ def import_session():
 
     pipeline = get_pipeline()
 
+    lock_id = f"import-{uuid.uuid4()}"
+    if not pipeline.claim_job(lock_id):
+        return jsonify({"error": "A job is still running for this session. Wait for it to finish."}), 409
+    try:
+        return _import_archive(pipeline, uploaded)
+    finally:
+        pipeline.release_job(lock_id)
+
+
+def _import_archive(pipeline, uploaded):
     try:
         archive_bytes = uploaded.read()
         with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zf:
@@ -97,14 +111,21 @@ def import_session():
                 imported.append(base_name)
 
         if not imported:
-            return jsonify({"error": "ZIP does not contain supported checkpoint files (.json/.csv/.pkl)."}), 400
+            return jsonify({"error": "ZIP does not contain supported checkpoint files (.json/.csv)."}), 400
 
         _reset_pipeline_memory(pipeline)
         loaded = pipeline.load_state()
         if not loaded:
             return jsonify({"error": "Imported files were copied, but pipeline state could not be loaded."}), 400
 
-        return jsonify({"ok": True, "imported_files": imported})
+        needs_retraining = False
+        if pipeline.is_trained and pipeline.model is None:
+            # Metrics were imported but the model itself was not (see above).
+            pipeline.invalidate_from_phase(3)
+            pipeline.save_state()
+            needs_retraining = True
+
+        return jsonify({"ok": True, "imported_files": imported, "needs_retraining": needs_retraining})
     except zipfile.BadZipFile:
         return jsonify({"error": "Uploaded file is not a valid ZIP archive."}), 400
     except Exception as e:

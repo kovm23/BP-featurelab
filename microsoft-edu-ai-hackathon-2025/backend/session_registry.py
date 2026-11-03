@@ -5,6 +5,7 @@ concurrent users do not overwrite each other's state.
 """
 import logging
 import os
+import re
 import threading
 import time
 
@@ -15,11 +16,25 @@ logger = logging.getLogger(__name__)
 
 _SESSION_TTL = 24 * 3600  # seconds — for testing: evict idle sessions after 24 hours
 _registry: dict[str, dict] = {}
+
+# Session IDs come straight from the X-Session-ID header and are used as a
+# directory name, so only allow a conservative charset (UUIDs, test IDs).
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class InvalidSessionId(ValueError):
+    """Raised when a client-supplied session ID is not a safe identifier."""
+
+
+def is_valid_session_id(session_id: str) -> bool:
+    return bool(session_id) and bool(_SESSION_ID_RE.fullmatch(session_id))
 _lock = threading.Lock()
 
 
 def get_pipeline(session_id: str) -> MachineLearningPipeline:
     """Return (creating if needed) the pipeline for *session_id*."""
+    if not is_valid_session_id(session_id):
+        raise InvalidSessionId("Invalid X-Session-ID header.")
     with _lock:
         _cleanup_stale()
         if session_id not in _registry:

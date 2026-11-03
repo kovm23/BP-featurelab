@@ -123,6 +123,7 @@ export default function MediaFeatureLabPro() {
       language: "Jazyk",
       schoolLogoAlt: "Logo školy",
       importOk: "Relace byla naimportována. Aplikace se obnoví.",
+      importRetrain: "Relace byla naimportována. Model se z bezpečnostních důvodů neimportuje – spusťte znovu Fázi 3 (trénování).",
       transferError: "Přenos relace selhal",
       resetConfirm: "Opravdu chcete resetovat celý pipeline? Všechna data budou ztracena.",
     },
@@ -137,6 +138,7 @@ export default function MediaFeatureLabPro() {
       language: "Language",
       schoolLogoAlt: "School logo",
       importOk: "Session import completed. The app will reload.",
+      importRetrain: "Session imported. For security reasons the trained model is not imported – please re-run Phase 3 (training).",
       transferError: "Session transfer failed",
       resetConfirm: "Do you really want to reset the whole pipeline? All data will be lost.",
     },
@@ -150,6 +152,7 @@ export default function MediaFeatureLabPro() {
   const { importInputRef, handleExportSession, handleImportSession } = useSessionTransfer(
     t.transferError,
     t.importOk,
+    t.importRetrain,
     (message, type) => setTransferNotice({ message, type }),
   );
 

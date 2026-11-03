@@ -17,17 +17,13 @@ import jobs as job_registry
 from config import UPLOAD_FOLDER
 from extensions import JOB_RATE_LIMIT, limiter
 from pipeline.feature_extraction import _build_extraction_prompt, _extract_single_pass
-from services.openai_service import DEFAULT_MODEL
+from utils.llm_params import InvalidLlmEndpoint, parse_llm_params
 
 logger = logging.getLogger(__name__)
 repeatability_bp = Blueprint("repeatability", __name__)
 
 _MAX_REPS = 10
 _MIN_REPS = 2
-
-
-def _custom_llm_enabled(raw_flag: str | None) -> bool:
-    return (raw_flag or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _compute_feature_stats(feature_name: str, values: list, feature_spec: dict) -> dict:
@@ -87,18 +83,16 @@ def api_repeatability_test():
         return jsonify({"error": "No media file uploaded."}), 400
 
     uploaded_file = request.files["file"]
-    n_reps = int(request.form.get("n_repetitions", 5))
-    n_reps = max(_MIN_REPS, min(n_reps, _MAX_REPS))
-    model_name = request.form.get("model", DEFAULT_MODEL) or DEFAULT_MODEL
-    llm_base_url = request.form.get("llm_base_url", "").strip()
-    llm_api_key = request.form.get("llm_api_key", "").strip()
-    if not _custom_llm_enabled(request.form.get("use_custom_llm")):
-        llm_base_url = ""
-        llm_api_key = ""
     try:
-        llm_temperature = float(request.form.get("llm_temperature", ""))
-    except (ValueError, TypeError):
-        llm_temperature = None
+        n_reps = int(request.form.get("n_repetitions", 5))
+    except (TypeError, ValueError):
+        return jsonify({"error": "n_repetitions must be an integer."}), 400
+    n_reps = max(_MIN_REPS, min(n_reps, _MAX_REPS))
+    try:
+        llm = parse_llm_params(request.form)
+    except InvalidLlmEndpoint as e:
+        return jsonify({"error": str(e)}), 400
+    model_name = llm.model_name
 
     safe_name = secure_filename(uploaded_file.filename or "sample_file")
     tmp_path = os.path.join(UPLOAD_FOLDER, f"repeat_{uuid.uuid4().hex[:8]}_{safe_name}")
@@ -129,9 +123,9 @@ def api_repeatability_test():
                         tmp_path,
                         prompt,
                         model_name,
-                        custom_base_url=llm_base_url,
-                        custom_api_key=llm_api_key,
-                        custom_temperature=llm_temperature,
+                        custom_base_url=llm.base_url,
+                        custom_api_key=llm.api_key,
+                        custom_temperature=llm.temperature,
                     )
                 except Exception as e:
                     logger.warning("Repeatability run %d failed: %s", rep + 1, e)

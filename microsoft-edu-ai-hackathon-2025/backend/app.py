@@ -1,13 +1,12 @@
 """Flask application factory."""
 import logging
 import os
-import secrets
 import time
 import uuid
 
 from flask import Flask, g, jsonify, request
 from flask_cors import CORS
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import BadRequest, HTTPException
 
 import session_registry
 from config import MAX_CONTENT_LENGTH
@@ -41,7 +40,6 @@ def _parse_allowed_origins() -> list[str]:
     return origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 app = Flask(__name__)
-app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
 
 ALLOWED_ORIGINS = _parse_allowed_origins()
 CORS(
@@ -83,7 +81,7 @@ def _log_request(response):
 def _unhandled_error(err):
     """Log the full failure while returning a traceable JSON error to the SPA."""
     if isinstance(err, HTTPException):
-        return err
+        return jsonify({"error": err.description}), err.code
     request_id = g.get("request_id", "unknown")
     logger.exception(
         "Unhandled request error: request_id=%s method=%s path=%s",
@@ -137,7 +135,10 @@ def get_pipeline():
     "default" so existing single-user deployments keep working without changes.
     """
     session_id = request.headers.get("X-Session-ID", "default")
-    return session_registry.get_pipeline(session_id)
+    try:
+        return session_registry.get_pipeline(session_id)
+    except session_registry.InvalidSessionId as exc:
+        raise BadRequest(str(exc)) from exc
 
 
 if __name__ == "__main__":

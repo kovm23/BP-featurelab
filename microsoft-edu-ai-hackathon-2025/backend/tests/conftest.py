@@ -14,3 +14,7 @@ os.environ.setdefault("RATELIMIT_ENABLED", "false")
 BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
+
+# Route tests use public hosts like api.openai.com; skip the DNS-based SSRF
+# check there (it is covered with literal IPs in test_llm_params.py).
+os.environ.setdefault("LLM_ALLOWED_HOSTS", "*")

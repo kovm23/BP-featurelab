@@ -25,6 +25,8 @@ def api_predict():
     testing_Y_df = load_labels_from_request(request, UPLOAD_FOLDER)
 
     job_id = str(uuid.uuid4())
+    if not pipeline.claim_job(job_id):
+        return jsonify({"error": "Another job is already running for this session. Wait for it to finish."}), 409
     set_job(job_id, {"progress": 0, "stage": "Starting prediction...", "done": False})
 
     def _run():
@@ -48,6 +50,8 @@ def api_predict():
         except Exception as e:
             logger.exception("Prediction failed: %s", e)
             set_job(job_id, {"progress": 100, "done": True, "error": str(e)})
+        finally:
+            pipeline.release_job(job_id)
 
     threading.Thread(target=_run, daemon=True).start()
     return jsonify({"job_id": job_id})
