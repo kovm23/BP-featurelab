@@ -4,6 +4,7 @@ Supports multi-pass extraction (configurable via EXTRACTION_PASSES env var)
 with median aggregation for numeric features and majority vote for categorical.
 Includes feature validation and clamping based on feature_spec descriptions.
 """
+import hashlib
 import json
 import logging
 import os
@@ -122,6 +123,41 @@ def _extract_single_pass(media_path: str, prompt: str, model_name: str,
         analysis.pop(key, None)
     return analysis
 
+def _checkpoint_fingerprint(media_files: list[str], prompt: str, model_name: str) -> str:
+    """Identify an extraction run so a resume never mixes in rows of another run.
+
+    The prompt already encodes the feature spec, so a changed spec, a different
+    set of media files or another model all produce a different fingerprint.
+    """
+    payload = json.dumps(
+        {
+            "files": sorted(os.path.basename(p) for p in media_files),
+            "prompt": prompt,
+            "model": model_name,
+            "passes": EXTRACTION_PASSES,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _load_checkpoint(checkpoint_file: str, fingerprint: str) -> list[dict]:
+    if not os.path.exists(checkpoint_file):
+        return []
+    try:
+        with open(checkpoint_file, encoding="utf-8") as cf:
+            data = json.load(cf)
+    except Exception as e:
+        logger.warning("Cannot load checkpoint: %s", e)
+        return []
+    if not isinstance(data, dict) or data.get("fingerprint") != fingerprint:
+        logger.info("Ignoring extraction checkpoint from a different run.")
+        return []
+    rows = data.get("rows")
+    return rows if isinstance(rows, list) else []
+
+
 
 def extract_features_async(
     pipeline,
@@ -159,17 +195,11 @@ def extract_features_async(
 
         # Checkpoint for resume
         checkpoint_file = os.path.join(pipeline._checkpoint_folder, f"extract_{dataset_type}.json")
-        features_data = []
-        done_names: set[str] = set()
-        if os.path.exists(checkpoint_file):
-            try:
-                with open(checkpoint_file, encoding="utf-8") as cf:
-                    features_data = json.load(cf)
-                done_names = {row["media_name"] for row in features_data}
-                logger.info("Resume: loaded %d records from checkpoint.", len(features_data))
-            except Exception as e:
-                logger.warning("Cannot load checkpoint: %s", e)
-                features_data = []
+        fingerprint = _checkpoint_fingerprint(media_files, prompt, model_name)
+        features_data = _load_checkpoint(checkpoint_file, fingerprint)
+        done_names: set[str] = {row.get("media_name") for row in features_data}
+        if features_data:
+            logger.info("Resume: loaded %d records from checkpoint.", len(features_data))
 
         job_registry.set_job(job_id, {
             "progress": 5,
@@ -256,7 +286,7 @@ def extract_features_async(
             # Checkpoint
             try:
                 with open(checkpoint_file, "w", encoding="utf-8") as cf:
-                    json.dump(features_data, cf, ensure_ascii=False)
+                    json.dump({"fingerprint": fingerprint, "rows": features_data}, cf, ensure_ascii=False)
             except Exception as e:
                 logger.warning("Cannot write checkpoint: %s", e)
 

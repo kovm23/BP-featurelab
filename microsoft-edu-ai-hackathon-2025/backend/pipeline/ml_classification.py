@@ -405,7 +405,17 @@ def _load_actual_values(
     if target_col:
         for _, row in df.iterrows():
             key = normalize_media_name(row["media_name"])
-            out[key] = float(row[target_col]) if numeric else str(row[target_col])
+            raw = row[target_col]
+            if pd.isna(raw) or str(raw).strip() == "":
+                continue  # missing ground truth -> row is simply not evaluated
+            if numeric:
+                value = pd.to_numeric(raw, errors="coerce")
+                if pd.isna(value):
+                    logger.warning("Skipping non-numeric ground truth %r for %s", raw, key)
+                    continue
+                out[key] = float(value)
+            else:
+                out[key] = str(raw).strip()
     return out
 
 

@@ -2,6 +2,7 @@
 import logging
 import os
 import re
+import uuid
 
 import pandas as pd
 from werkzeug.utils import secure_filename
@@ -43,7 +44,10 @@ def load_labels_from_request(request, dest_folder: str) -> pd.DataFrame | None:
     if not lf.filename:
         return None
 
-    labels_path = os.path.join(dest_folder, f"labels_{secure_filename(lf.filename)}")
+    # Unique name: concurrent requests often upload the same "labels.csv".
+    labels_path = os.path.join(
+        dest_folder, f"labels_{uuid.uuid4().hex[:12]}_{secure_filename(lf.filename)}"
+    )
     lf.save(labels_path)
     try:
         return _read_labels_table(labels_path)

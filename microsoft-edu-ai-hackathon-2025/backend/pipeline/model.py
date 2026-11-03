@@ -168,6 +168,17 @@ class MachineLearningPipeline:
         self.predictions = None
         self.prediction_metrics = None
 
+    def _remove_extraction_checkpoints(self, *dataset_types: str) -> None:
+        """Delete partial-extraction resume files that a re-run makes stale."""
+        for dataset_type in dataset_types:
+            path = os.path.join(self._checkpoint_folder, f"extract_{dataset_type}.json")
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                logger.warning("Cannot remove extraction checkpoint %s: %s", path, e)
+
     def invalidate_from_phase(self, start_phase: int) -> None:
         """Clear outputs invalidated by re-running *start_phase*.
 
@@ -179,6 +190,7 @@ class MachineLearningPipeline:
         5 = prediction (not persisted, kept for API symmetry)
         """
         if start_phase <= 1:
+            self._remove_extraction_checkpoints("training", "testing")
             self.feature_spec = {}
             self._clear_training_data()
             self._clear_model_outputs()
@@ -187,6 +199,7 @@ class MachineLearningPipeline:
             return
 
         if start_phase == 2:
+            self._remove_extraction_checkpoints("testing")
             self._clear_training_data()
             self._clear_model_outputs()
             self.testing_X = None
