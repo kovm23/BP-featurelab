@@ -46,7 +46,11 @@ export function applyBackendPipelineState(
     setters.setDatasetYColumns(state.dataset_Y_columns);
   }
   if (state.train_result) {
-    setters.setTrainResult(state.train_result);
+    // /state sends the training rows once (top level) to keep the payload small.
+    setters.setTrainResult({
+      ...state.train_result,
+      training_data_X: state.train_result.training_data_X ?? state.training_data_X ?? undefined,
+    });
   }
   if (state.testing_data_X && state.testing_data_X.length > 0) {
     setters.setTestingDataX(state.testing_data_X);

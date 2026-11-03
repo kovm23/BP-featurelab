@@ -12,7 +12,7 @@ Projekt vznikl na Microsoft × VŠE Edu AI Hackathonu 2025 a dále se rozvíjí 
 |---|---|
 | Frontend | React 18 + TypeScript, Vite, TailwindCSS, Radix UI |
 | Backend | Python 3.11+, Flask, Gunicorn (1 worker, 8 threads) |
-| LLM | Lokální Ollama (Qwen 2.5 VL 7B) + Whisper pro STT |
+| LLM | Qwen3-VL přes LiteLLM (`litellm.vse.cz`) nebo lokální Ollama + Whisper pro STT |
 | ML | RuleKit (JPype/Java), scikit-learn |
 | Proxy | Apache reverse proxy (`llmfeatures.vse.cz` → backend `llm.vse.cz:5000`) |
 
@@ -22,7 +22,7 @@ Projekt vznikl na Microsoft × VŠE Edu AI Hackathonu 2025 a dále se rozvíjí 
 - **Node.js** 18+ (doporučeno 20+)
 - **Java** JRE/JDK (RuleKit běží přes JPype na JVM)
 - **FFmpeg** v `$PATH` (extrakce audia pro Whisper)
-- **Ollama** s nataženým vision modelem (`ollama pull qwen2.5vl:7b`)
+- **Ollama** s nataženým vision modelem (např. `ollama pull qwen3-vl:8b`; výchozí model nastavuje `OLLAMA_MODEL`)
 - ~8 GB VRAM pro GPU inferenci nebo ochota tolerovat CPU fallback
 
 ## Lokální vývoj — quick start
@@ -46,7 +46,7 @@ cp .env.example .env              # VITE_API_BASE=http://localhost:5000
 npm run dev                       # http://localhost:5173
 
 # 4) Ollama (samostatný proces)
-ollama pull qwen2.5vl:7b
+ollama pull qwen3-vl:8b       # nebo jiný vision model, viz OLLAMA_MODEL
 ollama serve                      # http://localhost:11434
 ```
 

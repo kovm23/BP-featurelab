@@ -94,7 +94,7 @@ def api_state():
             "rules": pipeline.rules,
             "feature_spec": pipeline.feature_spec,
             "feature_importance": pipeline.feature_importance,
-            "training_data_X": training_data_X,
+            # training_data_X is sent once at the top level; the SPA merges it.
         }
 
     return jsonify({

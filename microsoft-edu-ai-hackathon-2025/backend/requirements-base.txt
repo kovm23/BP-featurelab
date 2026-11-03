@@ -17,7 +17,6 @@ pandas==2.2.3
 openpyxl>=3.1.2
 opencv-python==4.10.0.84
 ffmpeg-python==0.2.0
-PyPDF2==3.0.1
 rulekit==2.1.24.2
 scikit-learn==1.5.2
 matplotlib>=3.7.0
