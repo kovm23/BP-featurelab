@@ -17,7 +17,7 @@ from sklearn.metrics import (
     precision_score,
     recall_score,
 )
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import RepeatedStratifiedKFold
 
 from pipeline.ml_preprocessing import _apply_median_imputer, _fit_median_imputer, _oversample_minority
 from utils.csv_utils import normalize_media_name
@@ -26,6 +26,12 @@ logger = logging.getLogger(__name__)
 
 CLASSIFICATION_POSITIVE_LABEL = os.getenv("CLASSIFICATION_POSITIVE_LABEL", "").strip()
 CV_MAX_FOLDS = max(2, int(os.getenv("CV_MAX_FOLDS", "3")))
+# Repeating K-fold with different shuffles reduces the variance of the CV
+# estimate, which matters a lot on the small datasets this app targets.
+CV_REPEATS = max(1, int(os.getenv("CV_REPEATS", "3")))
+CV_RANDOM_STATE = 42
+
+_CV_METRICS = ("accuracy", "balanced_accuracy", "f1_macro", "precision_macro", "recall_macro", "mcc")
 
 
 # ---------------------------------------------------------------------------
@@ -259,31 +265,78 @@ def _rf_feature_importance(rf, feature_columns: list[str], original_spec: dict) 
     return aggregated
 
 
+def _fold_metrics(y_true, y_pred) -> dict[str, float]:
+    return {
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "balanced_accuracy": float(balanced_accuracy_score(y_true, y_pred)),
+        "f1_macro": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
+        "precision_macro": float(precision_score(y_true, y_pred, average="macro", zero_division=0)),
+        "recall_macro": float(recall_score(y_true, y_pred, average="macro", zero_division=0)),
+        "mcc": float(matthews_corrcoef(y_true, y_pred)),
+    }
+
+
+def _summarize_folds(folds: list[dict[str, float]]) -> dict[str, dict[str, float]]:
+    """Mean and (sample) std of every metric across folds."""
+    out: dict[str, dict[str, float]] = {}
+    for metric in _CV_METRICS:
+        values = np.array([f[metric] for f in folds], dtype=float)
+        out[metric] = {
+            "mean": round(float(values.mean()), 6),
+            "std": round(float(values.std(ddof=1)) if len(values) > 1 else 0.0, 6),
+        }
+    return out
+
+
+def _cv_splitter(y: pd.Series, n_splits: int):
+    """Return (splitter, n_folds) or (None, n_folds) when CV is impossible."""
+    class_counts = y.value_counts()
+    positive_counts = class_counts[class_counts > 0]
+    n_folds = min(n_splits, len(y), int(positive_counts.min())) if len(positive_counts) else 0
+    if n_folds < 2:
+        return None, n_folds
+    splitter = RepeatedStratifiedKFold(
+        n_splits=n_folds, n_repeats=CV_REPEATS, random_state=CV_RANDOM_STATE
+    )
+    return splitter, n_folds
+
+
+def _cv_result(main: dict[str, dict[str, float]], n_folds: int, ablation: dict | None = None) -> dict:
+    result = {f"cv_{m}": main[m]["mean"] for m in _CV_METRICS}
+    result.update({f"cv_{m}_std": main[m]["std"] for m in _CV_METRICS})
+    result["n_folds"] = n_folds
+    result["n_repeats"] = CV_REPEATS
+    if ablation is not None:
+        result["cv_ablation"] = ablation
+    return result
+
+
+def _cv_unavailable(n_folds: int) -> dict:
+    result = {f"cv_{m}": None for m in _CV_METRICS}
+    result["n_folds"] = n_folds
+    result["note"] = "Too few samples per class for stratified CV"
+    return result
+
+
 def _run_cross_validation_ensemble(
     X: pd.DataFrame, y: pd.Series, label_classes: list[str],
     n_splits: int = CV_MAX_FOLDS,
     rulekit_weight: float = 1 / 3,
 ) -> dict:
-    """Stratified K-fold CV for the 3-way combined model (RuleKit + RF + GBT).
+    """Repeated stratified K-fold CV for the 3-way model (RuleKit + RF + GBT).
 
-    Trains all three models per fold so that blended CV estimates are accurate.
+    All three models are trained in every fold, so the blended estimate matches
+    what Phase 5 does. Because the per-model predictions come for free, each
+    fold also scores RuleKit, RF and GBT on their own (``cv_ablation``) — this
+    shows how much the ensemble actually adds over the interpretable RuleKit.
     """
-    class_counts = y.value_counts()
-    positive_counts = class_counts[class_counts > 0]
-    max_splits = min(n_splits, len(X), int(positive_counts.min())) if len(positive_counts) else 0
-    if max_splits < 2:
-        return {
-            "cv_accuracy": None, "cv_balanced_accuracy": None,
-            "cv_f1_macro": None, "cv_precision_macro": None,
-            "cv_recall_macro": None, "cv_mcc": None,
-            "n_folds": max_splits,
-            "note": "Too few samples per class for stratified CV",
-        }
+    splitter, n_folds = _cv_splitter(y, n_splits)
+    if splitter is None:
+        return _cv_unavailable(n_folds)
 
-    kf = StratifiedKFold(n_splits=max_splits, shuffle=True, random_state=42)
-    fold_acc, fold_bal_acc, fold_f1, fold_prec, fold_rec, fold_mcc = [], [], [], [], [], []
+    per_model: dict[str, list[dict[str, float]]] = {"ensemble": [], "rulekit": [], "rf": [], "gbt": []}
 
-    for train_idx, val_idx in kf.split(X, y):
+    for train_idx, val_idx in splitter.split(X, y):
         X_train, X_val = X.iloc[train_idx], X.iloc[val_idx]
         y_train, y_val = y.iloc[train_idx], y.iloc[val_idx]
         medians = _fit_median_imputer(X_train)
@@ -295,31 +348,23 @@ def _run_cross_validation_ensemble(
         rk_fold.fit(X_train_s, y_train_s)
         rf_fold, gbt_fold = _train_ensemble_classifier(X_train_s, y_train_s)
 
+        rf_p = _model_predict_proba(rf_fold, X_val, label_classes)
+        gbt_p = _model_predict_proba(gbt_fold, X_val, label_classes)
+        per_model["rf"].append(_fold_metrics(y_val, _proba_to_labels(rf_p, label_classes)))
+        per_model["gbt"].append(_fold_metrics(y_val, _proba_to_labels(gbt_p, label_classes)))
+
         try:
+            rk_labels, _ = _rulekit_classification_predict(rk_fold, X_val, label_classes=label_classes)
+            per_model["rulekit"].append(_fold_metrics(y_val, rk_labels))
             proba = _combined_predict_proba(
                 rk_fold, rf_fold, gbt_fold, X_val, label_classes, rulekit_weight=rulekit_weight
             )
         except Exception:
-            proba = _ensemble_predict_proba(rf_fold, gbt_fold, X_val, label_classes)
+            proba = (rf_p + gbt_p) / 2.0
+        per_model["ensemble"].append(_fold_metrics(y_val, _proba_to_labels(proba, label_classes)))
 
-        y_pred = _proba_to_labels(proba, label_classes)
-
-        fold_acc.append(float(accuracy_score(y_val, y_pred)))
-        fold_bal_acc.append(float(balanced_accuracy_score(y_val, y_pred)))
-        fold_f1.append(float(f1_score(y_val, y_pred, average="macro", zero_division=0)))
-        fold_prec.append(float(precision_score(y_val, y_pred, average="macro", zero_division=0)))
-        fold_rec.append(float(recall_score(y_val, y_pred, average="macro", zero_division=0)))
-        fold_mcc.append(float(matthews_corrcoef(y_val, y_pred)))
-
-    return {
-        "cv_accuracy": round(float(np.mean(fold_acc)), 6),
-        "cv_balanced_accuracy": round(float(np.mean(fold_bal_acc)), 6),
-        "cv_f1_macro": round(float(np.mean(fold_f1)), 6),
-        "cv_precision_macro": round(float(np.mean(fold_prec)), 6),
-        "cv_recall_macro": round(float(np.mean(fold_rec)), 6),
-        "cv_mcc": round(float(np.mean(fold_mcc)), 6),
-        "n_folds": max_splits,
-    }
+    ablation = {name: _summarize_folds(folds) for name, folds in per_model.items() if folds}
+    return _cv_result(ablation["ensemble"], n_folds, ablation=ablation)
 
 
 # ---------------------------------------------------------------------------
@@ -330,25 +375,16 @@ def _run_cross_validation_classification(
     X: pd.DataFrame, y_labels: pd.Series, n_splits: int = CV_MAX_FOLDS,
     positive_threshold: float = 0.45,
 ) -> dict:
-    """Run stratified CV for classification with RuleKit only."""
-    class_counts = y_labels.value_counts()
-    positive_counts = class_counts[class_counts > 0]
-    max_splits = min(n_splits, len(X), int(positive_counts.min())) if len(positive_counts) else 0
-    if max_splits < 2:
-        return {
-            "cv_accuracy": None, "cv_balanced_accuracy": None,
-            "cv_f1_macro": None, "cv_precision_macro": None,
-            "cv_recall_macro": None, "cv_mcc": None,
-            "n_folds": max_splits,
-            "note": "Too few samples per class for stratified CV",
-        }
+    """Repeated stratified CV for classification with RuleKit only (fallback)."""
+    splitter, n_folds = _cv_splitter(y_labels, n_splits)
+    if splitter is None:
+        return _cv_unavailable(n_folds)
 
-    kf = StratifiedKFold(n_splits=max_splits, shuffle=True, random_state=42)
-    fold_acc, fold_bal_acc, fold_f1, fold_prec, fold_rec, fold_mcc = [], [], [], [], [], []
     cv_label_classes = [str(c) for c in pd.Index(pd.unique(y_labels)).tolist()]
     positive_label = _resolve_positive_label(cv_label_classes, y_reference=y_labels)
+    folds: list[dict[str, float]] = []
 
-    for train_idx, val_idx in kf.split(X, y_labels):
+    for train_idx, val_idx in splitter.split(X, y_labels):
         X_train, X_val = X.iloc[train_idx], X.iloc[val_idx]
         y_train, y_val = y_labels.iloc[train_idx], y_labels.iloc[val_idx]
 
@@ -365,23 +401,9 @@ def _run_cross_validation_classification(
             positive_threshold=positive_threshold,
             label_classes=cv_label_classes,
         )
+        folds.append(_fold_metrics(y_val, y_pred))
 
-        fold_acc.append(float(accuracy_score(y_val, y_pred)))
-        fold_bal_acc.append(float(balanced_accuracy_score(y_val, y_pred)))
-        fold_f1.append(float(f1_score(y_val, y_pred, average="macro", zero_division=0)))
-        fold_prec.append(float(precision_score(y_val, y_pred, average="macro", zero_division=0)))
-        fold_rec.append(float(recall_score(y_val, y_pred, average="macro", zero_division=0)))
-        fold_mcc.append(float(matthews_corrcoef(y_val, y_pred)))
-
-    return {
-        "cv_accuracy": round(float(np.mean(fold_acc)), 6),
-        "cv_balanced_accuracy": round(float(np.mean(fold_bal_acc)), 6),
-        "cv_f1_macro": round(float(np.mean(fold_f1)), 6),
-        "cv_precision_macro": round(float(np.mean(fold_prec)), 6),
-        "cv_recall_macro": round(float(np.mean(fold_rec)), 6),
-        "cv_mcc": round(float(np.mean(fold_mcc)), 6),
-        "n_folds": max_splits,
-    }
+    return _cv_result(_summarize_folds(folds), n_folds)
 
 
 # ---------------------------------------------------------------------------

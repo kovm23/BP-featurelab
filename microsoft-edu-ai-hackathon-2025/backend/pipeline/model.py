@@ -118,6 +118,11 @@ class MachineLearningPipeline:
         self.cv_recall_macro: float | None = None
         self.cv_mcc: float | None = None
         self.cv_folds: int | None = None
+        self.cv_r2: float | None = None
+        self.cv_baseline_mse: float | None = None
+        self.cv_repeats: int | None = None
+        self.cv_metric_std: dict = {}
+        self.cv_ablation: dict | None = None
         self.warnings: list[str] = []
         self._label_classes: list[str] = []
         # Phase 4 outputs
@@ -182,6 +187,11 @@ class MachineLearningPipeline:
         self.cv_recall_macro = None
         self.cv_mcc = None
         self.cv_folds = None
+        self.cv_r2 = None
+        self.cv_baseline_mse = None
+        self.cv_repeats = None
+        self.cv_metric_std = {}
+        self.cv_ablation = None
         self.warnings = []
         self._label_classes = []
         self._training_columns = []
@@ -290,6 +300,11 @@ class MachineLearningPipeline:
                     "cv_recall_macro": self.cv_recall_macro,
                     "cv_mcc": self.cv_mcc,
                     "cv_folds": self.cv_folds,
+                    "cv_r2": self.cv_r2,
+                    "cv_baseline_mse": self.cv_baseline_mse,
+                    "cv_repeats": self.cv_repeats,
+                    "cv_metric_std": self.cv_metric_std,
+                    "cv_ablation": self.cv_ablation,
                     "warnings": self.warnings,
                     "predictions": self.predictions,
                     "prediction_metrics": self.prediction_metrics,
@@ -365,6 +380,11 @@ class MachineLearningPipeline:
             self.cv_recall_macro = state.get("cv_recall_macro")
             self.cv_mcc = state.get("cv_mcc")
             self.cv_folds = state.get("cv_folds")
+            self.cv_r2 = state.get("cv_r2")
+            self.cv_baseline_mse = state.get("cv_baseline_mse")
+            self.cv_repeats = state.get("cv_repeats")
+            self.cv_metric_std = state.get("cv_metric_std", {})
+            self.cv_ablation = state.get("cv_ablation")
             self.warnings = state.get("warnings", [])
             self.predictions = state.get("predictions")
             self.prediction_metrics = state.get("prediction_metrics")

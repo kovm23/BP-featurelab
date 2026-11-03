@@ -188,6 +188,12 @@ def _train_classification_branch(pipeline, X, y_raw, target_column, _cb, warning
     pipeline.cv_recall_macro = cv_results.get("cv_recall_macro")
     pipeline.cv_mcc = cv_results.get("cv_mcc")
     pipeline.cv_folds = cv_results.get("n_folds")
+    pipeline.cv_repeats = cv_results.get("n_repeats")
+    pipeline.cv_metric_std = {
+        k: cv_results[k] for k in cv_results if k.startswith("cv_") and k.endswith("_std")
+    }
+    pipeline.cv_ablation = cv_results.get("cv_ablation")
+    pipeline.cv_r2 = pipeline.cv_baseline_mse = None
     pipeline.warnings = warnings
     pipeline.feature_importance = {"rulekit": rulekit_importance, "rf": rf_importance}
     pipeline.is_trained = True
@@ -213,6 +219,9 @@ def _train_classification_branch(pipeline, X, y_raw, target_column, _cb, warning
         **{k: cv_results.get(k) for k in ("cv_accuracy", "cv_balanced_accuracy", "cv_f1_macro",
                                             "cv_precision_macro", "cv_recall_macro", "cv_mcc")},
         "cv_folds": cv_results.get("n_folds"),
+        "cv_repeats": pipeline.cv_repeats,
+        "cv_metric_std": pipeline.cv_metric_std,
+        "cv_ablation": pipeline.cv_ablation,
         "rules_count": len(rules),
         "rules": rules,
         "feature_spec": pipeline.feature_spec,

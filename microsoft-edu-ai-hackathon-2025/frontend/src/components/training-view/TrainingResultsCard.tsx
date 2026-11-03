@@ -9,6 +9,13 @@ import {
 import { cls } from "./shared";
 import type { TrainingTranslations } from "./translations";
 
+const ABLATION_ORDER = ["ensemble", "rulekit", "rf", "gbt"] as const;
+const ABLATION_LABELS: Record<string, string> = { rulekit: "RuleKit", rf: "Random Forest", gbt: "Gradient Boosting" };
+
+function fmt(value: number | null | undefined, digits = 4): string {
+  return value == null ? "—" : Number(value).toFixed(digits);
+}
+
 export function TrainingResultsCard({
   deluxe,
   trainResult,
@@ -23,6 +30,14 @@ export function TrainingResultsCard({
   if (trainResult.status !== "success") return null;
 
   const featureImportance = trainResult.feature_importance?.rulekit ?? {};
+  const cvLabel = tr.cvLabel
+    .replace("{folds}", String(trainResult.cv_folds ?? "?"))
+    .replace("{repeats}", String(trainResult.cv_repeats ?? 1));
+  const std = (key: string) => {
+    const value = trainResult.cv_metric_std?.[`${key}_std`];
+    return value != null ? <span className="opacity-70"> ± {Number(value).toFixed(4)}</span> : null;
+  };
+  const ablation = trainResult.cv_ablation ?? null;
   const hasAdvancedClassificationMetrics =
     trainResult.target_mode === "classification" && (
       trainResult.train_accuracy != null ||
@@ -52,19 +67,50 @@ export function TrainingResultsCard({
           <>
             {trainResult.cv_balanced_accuracy != null && (
               <p>
-                {tr.balancedAccuracy} ({trainResult.cv_folds ?? 5}-fold):{" "}
+                {tr.balancedAccuracy} ({cvLabel}):{" "}
                 <strong>{Number(trainResult.cv_balanced_accuracy).toFixed(4)}</strong>
+                {std("cv_balanced_accuracy")}
               </p>
             )}
             {trainResult.cv_f1_macro != null && (
               <p>
                 {tr.crossValF1Macro}: <strong>{Number(trainResult.cv_f1_macro).toFixed(4)}</strong>
+                {std("cv_f1_macro")}
               </p>
             )}
             {trainResult.cv_mcc != null && (
               <p>
                 {tr.matthews} CV: <strong>{Number(trainResult.cv_mcc).toFixed(4)}</strong>
+                {std("cv_mcc")}
               </p>
+            )}
+            {ablation && (
+              <div className="mt-2 overflow-x-auto">
+                <p className="font-medium mb-1">{tr.ablationTitle}</p>
+                <table className="text-[11px] border-collapse">
+                  <thead>
+                    <tr className="text-left">
+                      <th className="pr-3 font-medium">{tr.ablationModel}</th>
+                      <th className="pr-3 font-medium">{tr.balancedAccuracy}</th>
+                      <th className="pr-3 font-medium">F1 macro</th>
+                      <th className="pr-3 font-medium">MCC</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ABLATION_ORDER.filter((name) => ablation[name]).map((name) => (
+                      <tr key={name} className={name === "ensemble" ? "font-semibold" : undefined}>
+                        <td className="pr-3">{name === "ensemble" ? tr.ablationEnsemble : ABLATION_LABELS[name]}</td>
+                        {(["balanced_accuracy", "f1_macro", "mcc"] as const).map((metric) => (
+                          <td key={metric} className="pr-3 whitespace-nowrap">
+                            {fmt(ablation[name][metric]?.mean, 3)}
+                            <span className="opacity-60"> ± {fmt(ablation[name][metric]?.std, 3)}</span>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             {/* Secondary metrics — collapsed */}
             {hasAdvancedClassificationMetrics && (
@@ -73,6 +119,7 @@ export function TrainingResultsCard({
                   {tr.advancedMetrics}
                 </summary>
                 <div className="mt-2 space-y-0.5">
+                  <p className="opacity-70 italic">{tr.inSampleNote}</p>
                   {trainResult.cv_precision_macro != null && (
                     <p>
                       {tr.crossValPrecision}:{" "}
@@ -122,25 +169,29 @@ export function TrainingResultsCard({
           </>
         ) : (
           <>
-            <p>
-              {tr.ensembleMse}: <strong>{trainResult.mse != null ? Number(trainResult.mse).toFixed(4) : "—"}</strong>
-            </p>
             {trainResult.cv_mse != null && (
               <p>
-                {tr.crossValMse} ({trainResult.cv_folds ?? 5}-fold):{" "}
+                {tr.crossValMse} ({cvLabel}):{" "}
                 <strong>{Number(trainResult.cv_mse).toFixed(4)}</strong>
                 {trainResult.cv_std != null && (
                   <span className="opacity-70"> ± {Number(trainResult.cv_std).toFixed(4)}</span>
-                )}{" "}
-                <span
-                  className={
-                    trainResult.cv_mse < (trainResult.mse ?? 0) * 2 ? "text-green-500" : "text-amber-500"
-                  }
-                >
-                  {trainResult.cv_mse < (trainResult.mse ?? 0) * 2 ? `✓ ${tr.generalizesWell}` : `⚠ ${tr.possibleOverfitting}`}
+                )}
+              </p>
+            )}
+            {trainResult.cv_r2 != null && (
+              <p>
+                {tr.crossValR2}: <strong>{Number(trainResult.cv_r2).toFixed(3)}</strong>{" "}
+                <span className={trainResult.cv_r2 > 0 ? "text-green-500" : "text-amber-500"}>
+                  {trainResult.cv_r2 > 0 ? `✓ ${tr.beatsBaseline}` : `⚠ ${tr.noBetterThanBaseline}`}
                 </span>
               </p>
             )}
+            {trainResult.cv_baseline_mse != null && (
+              <p>{tr.baselineMse}: <strong>{Number(trainResult.cv_baseline_mse).toFixed(4)}</strong></p>
+            )}
+            <p className="opacity-80">
+              {tr.trainMseInSample}: <strong>{fmt(trainResult.mse)}</strong>
+            </p>
             {trainResult.cv_mae != null && (
               <p>{tr.crossValMae}: <strong>{Number(trainResult.cv_mae).toFixed(4)}</strong></p>
             )}

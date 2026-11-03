@@ -66,7 +66,11 @@ Klasifikační model byl upgradován z čistého RuleKitu na **hybridní 3-way s
 
 Finální predikce = průměr pravděpodobnostních distribucí všech tří modelů (soft voting). Cross-validace trénuje všechny tři modely v každém foldu, takže CV metriky přesně odpovídají chování na testovacích datech.
 
-Regresní větev zůstává beze změny (RuleKit only).
+Regresní větev používá jen RuleKit. Pro regresi se počítá opakovaná K-fold CV (`CV_MAX_FOLDS` × `CV_REPEATS`): CV MSE ± std, CV MAE, CV R² a baseline MSE (predikce průměru tréninkového foldu).
+
+### Validace a ablace
+
+Všechny metriky z Fáze 3 pocházejí z opakované (stratifikované) K-fold cross-validace a ukazují průměr ± směrodatnou odchylku přes foldy. Imputace chybějících hodnot se fituje jen na tréninkovém foldu a extrakční prompt neobsahuje žádné informace o cílové proměnné, takže tréninkové i testovací featury vznikají stejným promptem. U klasifikace se v každém foldu vyhodnotí i RuleKit, RF a GBT samostatně (tabulka *Srovnání modelů*), takže je vidět, kolik ensemble přidá oproti interpretovatelnému RuleKitu. Train metriky jsou in-sample a jsou optimistické.
 
 
 

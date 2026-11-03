@@ -17,7 +17,6 @@ import jobs as job_registry
 from pipeline.feature_validation import validate_row
 from services.processing import _is_image_file, compute_video_features, process_single_media
 from utils.csv_utils import load_labels_from_path
-from utils.target_context import build_labels_context
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +122,7 @@ def _extract_single_pass(media_path: str, prompt: str, model_name: str,
         analysis.pop(key, None)
     return analysis
 
+
 def _checkpoint_fingerprint(media_files: list[str], prompt: str, model_name: str) -> str:
     """Identify an extraction run so a resume never mixes in rows of another run.
 
@@ -158,7 +158,6 @@ def _load_checkpoint(checkpoint_file: str, fingerprint: str) -> list[dict]:
     return rows if isinstance(rows, list) else []
 
 
-
 def extract_features_async(
     pipeline,
     media_files: list[str],
@@ -185,13 +184,12 @@ def extract_features_async(
         total = len(media_files)
         n_passes = max(1, EXTRACTION_PASSES)
 
-        # Build labels context for calibration
-        target_mode = getattr(pipeline, "target_mode", "regression")
-        labels_context = build_labels_context(labels_df, pipeline.target_variable, target_mode).strip()
-        if labels_context:
-            labels_context = labels_context.replace("\n\n", "\n").strip()
-
-        prompt = _build_extraction_prompt(feature_spec, labels_context)
+        # The extraction prompt intentionally carries NO information about the
+        # target variable: training and testing rows must be produced by the
+        # exact same prompt (otherwise train/test features differ in
+        # distribution), and the target must not leak into the features.
+        # Label statistics are only used in Phase 1 to *propose* features.
+        prompt = _build_extraction_prompt(feature_spec, "")
 
         # Checkpoint for resume
         checkpoint_file = os.path.join(pipeline._checkpoint_folder, f"extract_{dataset_type}.json")
@@ -292,35 +290,14 @@ def extract_features_async(
 
         df_X = pd.DataFrame(features_data)
 
-        # Impute missing cells immediately so the UI never shows empty rows.
-        # We use column-median computed from this extraction batch (no train/test
-        # leakage because each batch is imputed independently). The training
-        # pipeline still re-imputes per CV fold for methodological correctness.
+        # Missing cells are deliberately left as NaN here. Imputing now would
+        # use statistics of the whole batch (leaking across CV folds, and
+        # imputing the test set with *test* medians). Training imputes per CV
+        # fold and prediction reuses the training medians instead.
         feature_cols = [c for c in df_X.columns if c != "media_name"]
-        missing_cells = int(df_X[feature_cols].isna().sum().sum())
-        if missing_cells > 0:
-            logger.info("Imputing %d missing feature cells.", missing_cells)
-            for col in feature_cols:
-                if not df_X[col].isna().any():
-                    continue
-
-                spec_val = feature_spec.get(col)
-                is_categorical = (
-                    isinstance(spec_val, list)
-                    and bool(spec_val)
-                    and all(isinstance(v, str) for v in spec_val)
-                )
-
-                if is_categorical:
-                    mode_series = df_X[col].dropna().mode()
-                    fill_val = mode_series.iloc[0] if len(mode_series) > 0 else ""
-                    df_X[col] = df_X[col].fillna(fill_val)
-                else:
-                    numeric_series = pd.to_numeric(df_X[col], errors="coerce")
-                    col_median = numeric_series.median()
-                    if pd.isna(col_median):
-                        col_median = 0.0
-                    df_X[col] = numeric_series.fillna(col_median)
+        missing_cells = int(df_X[feature_cols].isna().sum().sum()) if feature_cols else 0
+        if missing_cells:
+            logger.info("Extraction left %d missing feature cells (imputed at training time).", missing_cells)
 
         logger.info(
             "Extraction complete: %d rows, %d total clamped values",
@@ -354,6 +331,7 @@ def extract_features_async(
                 "feature_spec": feature_spec,
                 "rows_count": len(df_X),
                 "clamped_count": total_clamped,
+                "missing_count": missing_cells,
             },
         }
         if df_Y is not None:

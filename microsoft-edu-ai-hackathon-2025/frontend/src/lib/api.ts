@@ -142,6 +142,14 @@ export interface TrainResult {
   cv_mse?: number;
   cv_std?: number;
   cv_mae?: number;
+  /** Out-of-sample R² vs. the mean predictor (regression). */
+  cv_r2?: number | null;
+  cv_baseline_mse?: number | null;
+  cv_repeats?: number | null;
+  /** e.g. { cv_accuracy_std: 0.05, ... } (classification). */
+  cv_metric_std?: Record<string, number>;
+  /** Per-model CV scores: { ensemble|rulekit|rf|gbt: { metric: { mean, std } } }. */
+  cv_ablation?: Record<string, Record<string, { mean: number; std: number }>> | null;
   train_accuracy?: number;
   train_balanced_accuracy?: number;
   train_f1_macro?: number;

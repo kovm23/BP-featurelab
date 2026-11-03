@@ -39,7 +39,7 @@ export function DatasetTable({
               >
                 {cols.map((column) => (
                   <td key={column} className={`px-2 py-1 whitespace-nowrap ${cls(deluxe, "text-slate-700", "text-slate-300")}`}>
-                    {String(row[column] ?? "")}
+                    {row[column] == null ? <span className="opacity-40">—</span> : String(row[column])}
                   </td>
                 ))}
               </tr>
