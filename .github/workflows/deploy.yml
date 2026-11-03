@@ -5,7 +5,11 @@ on:
     branches: [prod]
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: self-hosted
 
     steps:
