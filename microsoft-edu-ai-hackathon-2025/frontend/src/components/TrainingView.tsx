@@ -10,6 +10,8 @@ import { TestingExtractionPhasePanel } from "./training-view/TestingExtractionPh
 import { TrainingExtractionPhasePanel } from "./training-view/TrainingExtractionPhasePanel";
 import { TrainingPhasePanel } from "./training-view/TrainingPhasePanel";
 import { getTrainingTranslations } from "./training-view/translations";
+import { DemoDatasetCard } from "./training-view/DemoDatasetCard";
+import type { DemoDataset, LoadedDemoFiles } from "@/lib/demoDatasets";
 
 export interface TrainingViewProps {
   deluxe: boolean;
@@ -220,6 +222,21 @@ export function TrainingView({
     setShowPredictForm(!predictions);
   }, [predictions]);
 
+  function handleDemoLoaded(demo: DemoDataset, files: LoadedDemoFiles) {
+    setTargetVariable(demo.targetVariable);
+    setTargetMode(demo.targetMode);
+    setDiscoveryFiles([files.discovery]);
+    setUseDiscoveryLabels(false);
+    setDiscoveryLabels(null);
+    setTrainZipFile(files.train);
+    setUseExtractionLabels(true);
+    setExtractionLabels(files.trainLabels);
+    setTestZipFile(files.test);
+    setUseTestingLabels(true);
+    setTestingLabels(files.testLabels);
+    setTargetColumn("");
+  }
+
   const anyBusy = isDiscovering || isExtracting || isTraining || isExtractingTest || isPredicting;
   const hasDownstreamProgress = !!trainingDataX || !!trainResult || !!testingDataX || !!predictions;
 
@@ -327,6 +344,15 @@ export function TrainingView({
             </div>
           )}
         </>
+      )}
+
+      {step === 1 && (
+        <DemoDatasetCard
+          deluxe={deluxe}
+          uiLanguage={uiLanguage}
+          disabled={anyBusy}
+          onLoaded={handleDemoLoaded}
+        />
       )}
 
       {step === 1 && (

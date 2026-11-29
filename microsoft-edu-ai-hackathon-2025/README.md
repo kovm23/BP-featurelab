@@ -117,6 +117,12 @@ Pro video datasety se ke každému vzorku automaticky přidá sada **determinist
 
 Tyto featury **doplňují** LLM-extrahované featury — fáze Discovery a Extraction jsou beze změny. Pro obrázkové datasety se nepočítají. ML modely (RF, GBT, RuleKit) je vidí jako běžné numerické vstupy; pokud pro daný úkol nejsou prediktivní, model jim přiřadí nulovou důležitost.
 
+### Vestavěné demo (ukázkový dataset)
+
+Ve Fázi 1 je karta **Vyzkoušejte ukázková data**. Tlačítko **Načíst demo** stáhne statické soubory z `frontend/public/demo/street-view/` a předvyplní všechny fáze: cílovou proměnnou, režim klasifikace, 10 vzorků pro discovery, 80 trénovacích obrázků s labely, 20 testovacích obrázků a labely pro vyhodnocení ve Fázi 5. Uživatel pak jen spouští jednotlivé fáze.
+
+Dataset: subsample (Itálie vs. Japonsko) z [charlottev/google-streetview-images-by-country](https://huggingface.co/datasets/charlottev/google-streetview-images-by-country), licence MIT, připravila K. Lednická. Další demo se přidá záznamem v `frontend/src/lib/demoDatasets.ts`.
+
 ### Demo mód (pro screenshoty do BP)
 
 Umožňuje zobrazit kompletní UI se vzorkovými výsledky bez spuštěného Ollamy.
